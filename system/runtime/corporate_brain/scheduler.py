@@ -54,9 +54,9 @@ def start_scheduler(db_path: Path) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=MOSCOW, daemon=True)
     scheduler.add_job(run_morning_cycle, "cron", hour=9, minute=0, args=[db_path],
                       id="daily-morning-cycle", replace_existing=True, coalesce=True, misfire_grace_time=3600)
-    scheduler.add_job(deliver_pending_telegram, "interval", minutes=5, args=[db_path],
-                      id="telegram-notification-outbox", replace_existing=True,
-                      coalesce=True, max_instances=1)
+    # Owner directive 2026-12-03: disable five-minute Telegram outbox polling.
+    # Pending notifications are delivered during the existing 09:00 Moscow cycle
+    # and once on application startup; no recurring five-minute status checks.
     scheduler.start()
     run_morning_cycle(db_path)
     return scheduler
