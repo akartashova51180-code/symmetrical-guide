@@ -17,6 +17,19 @@ jobs:
       SSH_KEY: ${{ secrets.BRAINY_SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.BRAINY_SSH_KNOWN_HOSTS }}
     steps:
+      - name: Verify VPS SSH network route
+        shell: bash
+        run: |
+          python - <<'PY'
+          import socket
+          target='82.97.248.11'
+          try:
+              with socket.create_connection((target,22),timeout=7):
+                  print('VPS_SSH_NETWORK_REACHABLE')
+          except OSError as e:
+              print('VPS_SSH_NETWORK_UNREACHABLE: '+type(e).__name__)
+              raise SystemExit(1)
+          PY
       - name: Confirm SSH channel configuration (never output secrets)
         id: config
         shell: bash
