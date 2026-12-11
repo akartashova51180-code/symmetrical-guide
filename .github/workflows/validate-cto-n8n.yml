@@ -1,0 +1,43 @@
+name: Validate CTO n8n workflow
+on:
+  pull_request:
+    paths:
+      - 'system/automation/n8n/**'
+      - '.github/workflows/validate-cto-n8n.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'system/automation/n8n/**'
+      - '.github/workflows/validate-cto-n8n.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static audit of n8n flow
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path('system/automation/n8n/cto-autoexec-ollama.json')
+          w = json.loads(p.read_text(encoding='utf8'))
+          nodes = {n['name']:n for n in w['nodes']}
+          assert len(nodes) == 6, 'unexpected number of nodes'
+          assert w['active'] is False, 'workflow must not self-activate on import'
+          query = nodes['Забрать ОДНО явно разрешённое поручение']['parameters']['query']
+          assert "AUTOEXEC-%" in query and "FOR UPDATE SKIP LOCKED" in query and "LIMIT 1" in query
+          assert "status = 'queued'" in query and "status='running'" in query
+          save=nodes['Сохранить результат на проверку 07']['parameters']['query']
+          assert "'completed'" not in save
+          assert "decode($2::text,'base64')" in save
+          assert "status='running'" in save
+          assert 'OpenAI' not in nodes['Локальный Ollama — без платного API']['parameters']['url']
+          assert w['nodes'][0]['parameters']['rule']['interval'][0]['field']=='hours'
+          for src,targets in w['connections'].items():
+              assert src in nodes
+              for lane in targets.get('main',[]):
+                  for edge in lane:
+                      assert edge['node'] in nodes
+          print('n8n JSON static validation: OK')
+          PY
