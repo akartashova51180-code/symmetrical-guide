@@ -64,10 +64,6 @@ printf '%s' "$DEPLOY_USER" | gh secret set BRAINY_SSH_USER --repo "$REPO"
 gh secret set BRAINY_SSH_PRIVATE_KEY --repo "$REPO" < "$KEY_FILE"
 printf '%s' "$HOST_RECORD" | gh secret set BRAINY_SSH_KNOWN_HOSTS --repo "$REPO"
 
-if [[ "$NEED_LOGOUT" == 1 ]]; then
-  gh auth logout --hostname github.com --user "$(gh api user --jq .login)" >/dev/null
-fi
-
 echo "GitHub Actions SSH connection settings uploaded securely."
 echo "Remote account: $DEPLOY_USER (no sudo permissions, key-only SSH)."
 echo "Attempting a real authenticated GitHub Actions channel check."
@@ -75,4 +71,8 @@ if gh workflow run brainy-ssh-channel.yml --repo "$REPO" --ref main; then
   echo "Remote channel check queued. Review GitHub Actions run status."
 else
   echo "Channel settings are present; run '06 | Secure Brainy Cygnus SSH channel' in GitHub Actions."
+fi
+
+if [[ "$NEED_LOGOUT" == 1 ]]; then
+  gh auth logout --hostname github.com --user "$(gh api user --jq .login)" >/dev/null
 fi
