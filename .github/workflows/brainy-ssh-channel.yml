@@ -1,0 +1,49 @@
+name: 06 | Secure Brainy Cygnus SSH channel
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/brainy-ssh-channel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ssh-channel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SSH_HOST: ${{ secrets.BRAINY_SSH_HOST }}
+      SSH_USER: ${{ secrets.BRAINY_SSH_USER }}
+      SSH_KEY: ${{ secrets.BRAINY_SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.BRAINY_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Confirm SSH channel configuration (never output secrets)
+        id: config
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$SSH_HOST" ]] || missing+=(BRAINY_SSH_HOST)
+          [[ -n "$SSH_USER" ]] || missing+=(BRAINY_SSH_USER)
+          [[ -n "$SSH_KEY" ]] || missing+=(BRAINY_SSH_PRIVATE_KEY)
+          [[ -n "$SSH_KNOWN_HOSTS" ]] || missing+=(BRAINY_SSH_KNOWN_HOSTS)
+          if (("${#missing[@]}" > 0)); then
+            echo "SSH channel not initialized: missing GitHub Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+          echo "SSH configuration present, checking an authenticated connection."
+      - name: Open outbound-only SSH and verify Brainy service
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_brainy"
+          chmod 600 "$HOME/.ssh/id_brainy"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/id_brainy"' EXIT
+          ssh -i "$HOME/.ssh/id_brainy" \
+            -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o ConnectTimeout=12 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 \
+            "$SSH_USER@$SSH_HOST" \
+            'set -eu; printf "SERVER_COMMAND_CHANNEL_OK\n"; uname -s; systemctl is-active kartashova-brain.service || true; if command -v n8n >/dev/null 2>&1; then printf "N8N_COMMAND_AVAILABLE\n"; else printf "N8N_BINARY_NOT_FOUND\n"; fi'
