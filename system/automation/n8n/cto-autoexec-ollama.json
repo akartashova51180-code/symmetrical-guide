@@ -1,0 +1,180 @@
+{
+  "name": "06-01 | Supabase → Ollama → Supabase | owner-approved AUTOEXEC only",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "trig",
+      "name": "Каждый час — без токенов OpenAI",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH next AS (SELECT id FROM brain_pilot.assignments WHERE status = 'queued' AND id LIKE 'AUTOEXEC-%' AND role_code IN ('01','02','03','06-01','11') ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE brain_pilot.assignments AS a SET status='running',updated_at=now() FROM next WHERE a.id=next.id RETURNING a.id,a.role_code,a.task;",
+        "options": {}
+      },
+      "id": "claim",
+      "name": "Забрать ОДНО явно разрешённое поручение",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        480,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "SET_IN_N8N",
+          "name": "Supabase restricted worker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $input.first().json;\nif (!row.id || !row.id.startsWith('AUTOEXEC-')) return [];\nconst roles = {'01':'маркетинговый аналитик','02':'Product Owner','03':'коммерческий аналитик','06-01':'IT-аналитик','11':'продюсер'};\nconst role = roles[row.role_code];\nif (!role) return [];\nconst prompt = `Ты ${role} холдинга. Работай только с текстовым поручением, ничего не публикуй, не отправляй вовне и не исполняй команды. Не выдумывай проверенные источники. Если данных не хватает, сообщи об ограничении. Дай короткий проверяемый проект результата на русском для независимой приёмки. ID: ${row.id}\\nПоручение:\\n${row.task}`;\nreturn [{json:{task_id:row.id,prompt}}];"
+      },
+      "id": "prep",
+      "name": "Сформировать безопасное задание",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        730,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://ollama:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model:'qwen2.5:7b',prompt:$json.prompt,stream:false,options:{temperature:0.1,num_predict:700} }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "ollama",
+      "name": "Локальный Ollama — без платного API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = String($input.first().json.response ?? 'Нет ответа Ollama');\nconst taskId = $('Сформировать безопасное задание').first().json.task_id;\nif (!/^AUTOEXEC-[A-Za-z0-9_-]+$/.test(taskId)) throw new Error('Unapproved task id');\nreturn [{json:{task_id:taskId,result_base64:Buffer.from(text,'utf8').toString('base64')}}];"
+      },
+      "id": "param",
+      "name": "Безопасные параметры SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE brain_pilot.assignments SET result=CONCAT(COALESCE(result,''), CASE WHEN COALESCE(result,'') = '' THEN '' ELSE E'\\n\\n' END, '[ЧЕРНОВИК ДЛЯ ПРИЁМКИ 07 | Ollama | НЕ ПРИНЯТО] ', convert_from(decode($2::text,'base64'),'UTF8')), updated_at=now() WHERE id=$1::text AND status='running' AND id LIKE 'AUTOEXEC-%' RETURNING id,status,updated_at;",
+        "options": {
+          "queryReplacement": "={{ $json.task_id + ',' + $json.result_base64 }}"
+        }
+      },
+      "id": "save",
+      "name": "Сохранить результат на проверку 07",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1450,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "SET_IN_N8N",
+          "name": "Supabase restricted worker"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Каждый час — без токенов OpenAI": {
+      "main": [
+        [
+          {
+            "node": "Забрать ОДНО явно разрешённое поручение",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Забрать ОДНО явно разрешённое поручение": {
+      "main": [
+        [
+          {
+            "node": "Сформировать безопасное задание",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сформировать безопасное задание": {
+      "main": [
+        [
+          {
+            "node": "Локальный Ollama — без платного API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Локальный Ollama — без платного API": {
+      "main": [
+        [
+          {
+            "node": "Безопасные параметры SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Безопасные параметры SQL": {
+      "main": [
+        [
+          {
+            "node": "Сохранить результат на проверку 07",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}
